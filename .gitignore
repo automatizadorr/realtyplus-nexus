@@ -29,3 +29,4 @@ dist-ssr
 .swarm/
 .mcp.json
 CLAUDE.md
+.env.local
