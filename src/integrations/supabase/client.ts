@@ -3,9 +3,14 @@ import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 import { brokeredPreviewStorage } from './previewAuthStorage';
 
-const SUPABASE_URL = "https://owykkhwqpnumvgdeugmj.supabase.co";
-const SUPABASE_PUBLISHABLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im93eWtraHdxcG51bXZnZGV1Z21qIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM3ODQzOTAsImV4cCI6MjA4OTM2MDM5MH0.2u07gv6LvMlDEry0UmY_XAsNw6ONwvmE2pvTFU73nA4";
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || "http://localhost:3002";
+const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "";
 
+// Cliente estandar: supabase-js envia automaticamente el header apikey y el
+// Authorization: Bearer <access_token> de la sesion activa (persistida en
+// brokeredPreviewStorage). Las politicas RLS resuelven por auth.uid().
+// IMPORTANTE: no envolver fetch aqui con headers custom que quiten el
+// Authorization - dejaria todas las consultas como rol anon.
 // Import the supabase client like this:
 // import { supabase } from "@/integrations/supabase/client";
 
@@ -14,5 +19,5 @@ export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABL
     storage: brokeredPreviewStorage(),
     persistSession: true,
     autoRefreshToken: true,
-  }
+  },
 });

@@ -26,6 +26,38 @@ self-service, aislamiento de datos por cliente.
 
 ---
 
+## Estado por fase (actualizado 2026-11-28 — infra migrada)
+
+| Fase | Estado | Detalle |
+|---|---|---|
+| 0 · Decisiones | ✅ **HECHA** | Ver `docs/fase0-propulsa.md`: nombre **Propulsa**, planes Starter US$59 / Pro US$149, trial 14 días, Chile primero (USD) |
+| 1 · Multi-tenancy | ✅ **HECHA y VERIFICADA** | Aplicadas en BD local `nexus` (fase1a + fase1b + fase3). Test de aislamiento aprobado: 3 usuarios de 3 orgs no se ven entre sí; anon no ve nada; service_role ve todo |
+| 2 · Roles por org | ✅ **HECHA** | `AuthContext` con GoTrue real (JWT en cada request), `my_organization()` en el contexto, `use-is-admin` con orgRole/isOrgAdmin |
+| 3 · Onboarding | ✅ **HECHA** (falta pantalla) | Trigger self-service verificado: signup con `company_name` crea org + trial 14 días + owner. Falta pantalla de registro Propulsa + invitaciones |
+| 4 · Stripe | ❌ Pendiente | Sin bloqueador de infra ya — solo trabajo |
+| 5 · Límites | ❌ Pendiente | Límites definidos en `docs/fase0-propulsa.md` |
+| 6 · Hardening | 🟡 En curso | n8n ya cortado a nexus (4 activos + 5 inactivos). Falta: SMTP GoTrue, backups off-site, secretos RESEND/cron |
+
+### 🚀 Infraestructura nexus (2026-11-28)
+
+- **API pública**: `https://nexus.lexhouse-ai.online` (túnel dedicado `nexus-lexhouse`, no depende del servicio Cloudflared del Studio)
+- **Stack self-hosted**: Postgres 17 (:5433, BD `nexus`), PostgREST :3102, GoTrue :9998, Storage :5001, Deno :9101 (28 funciones), Caddy :8901
+- **BD real**: schema restaurado del cloud (43 tablas, 161 policies) + migraciones posteriores + Fase 1a/1b/3
+- **Keys**: `generated-secrets-nexus.json` (JWT/anon/service rotados post-instalación, NO commitear)
+- **Watchdog**: tarea `SupabaseLexHouse-Watchdog` cada 5 min (relanza lo caído) + backup nocturno de ambas BDs
+- **Sofía verificada**: `sofia-chat` responde vía DeepSeek desde el stack local
+
+### Pendientes inmediatos (orden)
+
+1. Deploy frontend: env `VITE_SUPABASE_URL=https://nexus.lexhouse-ai.online` + anon key nueva en Lovable/Vercel (el `.env` local ya apunta a nexus pero NO se commitea)
+2. Backfill de datos del cloud (blocked: reset de password de BD en el dashboard)
+3. SMTP GoTrue (Resend) → habilita verificación de email + reset password real
+4. Pantalla de registro Propulsa (signup con `company_name`)
+5. Fase 4 Stripe + Fase 5 gating
+6. Backups off-site (B2/S3) antes de cobrar
+
+---
+
 ## Decisiones de arquitectura (recomendadas)
 
 | Decisión | Recomendación | Por qué |

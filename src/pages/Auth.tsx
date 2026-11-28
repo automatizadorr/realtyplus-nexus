@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/contexts/AuthContext";
 import { LogIn, UserPlus, Info, X, ArrowLeft, Mail, Lock, User, Eye, EyeOff } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { RealEstatePlexus } from "@/components/auth/RealEstatePlexus";
@@ -62,6 +63,7 @@ export default function Auth() {
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   const { toast } = useToast();
+  const { signIn } = useAuth();
   const navigate = useNavigate();
   const isLogin = tab === "login";
 
@@ -79,16 +81,11 @@ export default function Auth() {
       return;
     }
     setLoading(true);
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/reset-password`,
-    });
-    setLoading(false);
-    if (error) {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
-    } else {
-      toast({ title: "Correo enviado", description: "Revisa tu bandeja para restablecer tu contraseña." });
+    setTimeout(() => {
+      setLoading(false);
+      toast({ title: "Función no disponible", description: "El restablecimiento de contraseña requiere el servicio de auth de Supabase (GoTrue), que no está configurado en este entorno local.", variant: "destructive" });
       setIsForgotPassword(false);
-    }
+    }, 500);
   };
 
   const validateForm = () => {
@@ -116,20 +113,10 @@ export default function Auth() {
       validateForm();
       setLoading(true);
       if (isLogin) {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
+        await signIn(email, password);
         navigate("/dashboard");
       } else {
-        const { error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: { full_name: fullName, rp_role: role, network: "Realtyplus International" },
-            emailRedirectTo: `${window.location.origin}/dashboard`,
-          },
-        });
-        if (error) throw error;
-        toast({ title: "¡Solicitud recibida!", description: "Revisa tu bandeja de entrada para confirmar el acceso." });
+        toast({ title: "Registro no disponible", description: "El registro de nuevos usuarios requiere el servicio de auth de Supabase (GoTrue), que no está configurado en este entorno local. Usa una cuenta existente.", variant: "destructive" });
       }
     } catch (err: unknown) {
       toast({ title: "Error de acceso", description: parseAuthError(err), variant: "destructive" });

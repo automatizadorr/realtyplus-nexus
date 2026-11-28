@@ -14,11 +14,15 @@ interface UseRoleResult {
   hasCrmAccess: boolean;
   /** true solo para admin (puede enviar, borrar, disparar webhooks) */
   canWrite: boolean;
+  /** rol DENTRO de la organización (owner/admin/agente) — portal Propulsa */
+  orgRole: "owner" | "admin" | "agente" | null;
+  /** owner o admin de su organización (equivale a admin a nivel de org) */
+  isOrgAdmin: boolean;
   loading: boolean;
 }
 
 export function useRole(): UseRoleResult {
-  const { user } = useAuth();
+  const { user, organization } = useAuth();
   const [role, setRole] = useState<AppRole>(null);
   const [loading, setLoading] = useState(true);
 
@@ -30,6 +34,14 @@ export function useRole(): UseRoleResult {
       return;
     }
     setLoading(true);
+    // Leer rol desde app_metadata del usuario (establecido en local_login)
+    const metadataRole = (user.app_metadata as any)?.role as AppRole | undefined;
+    if (metadataRole) {
+      setRole(metadataRole);
+      setLoading(false);
+      return;
+    }
+    // Fallback: consultar tabla user_roles de Supabase
     getSupabase().then((supabase) => {
       if (!active) return;
       (supabase as any)
@@ -45,20 +57,23 @@ export function useRole(): UseRoleResult {
         });
     });
     return () => { active = false; };
-    // Depende de user.id (estable al refrescar token): evita remontar páginas
-    // al volver el foco a la pestaña. Ver use-is-admin.ts para contexto.
-  }, [user?.id]);
+  }, [user?.id, user?.app_metadata?.role]);
 
   const isAdmin = role === "admin";
   const isSubAdmin = role === "sub_admin";
   const isVendedor = role === "vendedor";
+  // Rol dentro de la organización (portal multi-tenant): owner/admin mandan.
+  const orgRole = (organization?.mi_rol as "owner" | "admin" | "agente" | undefined) ?? null;
+  const isOrgAdmin = orgRole === "owner" || orgRole === "admin";
   return {
     role,
     isAdmin,
     isSubAdmin,
     isVendedor,
     hasCrmAccess: isAdmin || isSubAdmin,
-    canWrite: isAdmin,
+    canWrite: isAdmin || isOrgAdmin,
+    orgRole,
+    isOrgAdmin,
     loading,
   };
 }
