@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
-import { LogIn, UserPlus, Info, X, ArrowLeft, Mail, Lock, User, Eye, EyeOff } from "lucide-react";
+import { LogIn, UserPlus, Info, X, ArrowLeft, Mail, Lock, User, Eye, EyeOff, Building2 } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { RealEstatePlexus } from "@/components/auth/RealEstatePlexus";
 import { BrandShowcase } from "@/components/auth/BrandShowcase";
@@ -15,12 +15,6 @@ import lexLogo from "@/assets/lexhouse-logo.webp";
 
 const BRAND = { navy: "#003DA5", red: "#DC1C2E" };
 const EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
-
-const ROLES = [
-  { value: "agente", label: "Agente Inmobiliario (BK2)" },
-  { value: "franquiciado", label: "Franquiciado / Master" },
-  { value: "inversor", label: "Inversor (InvestPlus)" },
-];
 
 type IconInputProps = {
   icon: React.ElementType;
@@ -58,7 +52,7 @@ export default function Auth() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState("");
-  const [role, setRole] = useState("agente");
+  const [companyName, setCompanyName] = useState("");
   const [loading, setLoading] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -95,6 +89,8 @@ export default function Auth() {
       throw new Error("La contraseña debe tener al menos 6 caracteres.");
     if (!isLogin && fullName.trim().length < 3)
       throw new Error("Ingresa tu nombre completo para el registro.");
+    if (!isLogin && companyName.trim().length < 2)
+      throw new Error("Ingresa el nombre de tu empresa o corredora.");
   };
 
   const parseAuthError = (error: unknown): string => {
@@ -116,7 +112,25 @@ export default function Auth() {
         await signIn(email, password);
         navigate("/dashboard");
       } else {
-        toast({ title: "Registro no disponible", description: "El registro de nuevos usuarios requiere el servicio de auth de Supabase (GoTrue), que no está configurado en este entorno local. Usa una cuenta existente.", variant: "destructive" });
+        // Registro Propulsa: el trigger handle_new_user crea la organización
+        // con plan starter + trial de 14 días + membership como owner.
+        const { error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            data: {
+              full_name: fullName.trim(),
+              company_name: companyName.trim(),
+              pais: "CL",
+            },
+          },
+        });
+        if (error) throw error;
+        toast({
+          title: "¡Bienvenido a Propulsa!",
+          description: "Tu prueba gratuita de 14 días está activa.",
+        });
+        navigate("/dashboard");
       }
     } catch (err: unknown) {
       toast({ title: "Error de acceso", description: parseAuthError(err), variant: "destructive" });
@@ -272,7 +286,7 @@ export default function Auth() {
                     {isLogin ? (
                       <>Bienvenido de{" "}<span className="font-serif italic font-normal" style={{ color: BRAND.red }}>vuelta</span></>
                     ) : (
-                      <>Únete a la{" "}<span className="font-serif italic font-normal" style={{ color: BRAND.red }}>red</span></>
+                      <>Prueba Propulsa{" "}<span className="font-serif italic font-normal" style={{ color: BRAND.red }}>gratis</span></>
                     )}
                   </h1>
                 </div>
@@ -296,7 +310,7 @@ export default function Auth() {
                           : { color: BRAND.navy, opacity: 0.65 }
                       }
                     >
-                      {t === "login" ? "Acceder" : "Solicitar acceso"}
+                      {t === "login" ? "Acceder" : "Crear cuenta"}
                     </button>
                   ))}
                 </div>
@@ -361,25 +375,18 @@ export default function Auth() {
                           />
                         </div>
                         <div className="space-y-1.5">
-                          <Label htmlFor="role" className="text-sm text-slate-700">Perfil en la Red</Label>
-                          <div className="relative">
-                            <select
-                              id="role"
-                              value={role}
-                              onChange={(e) => setRole(e.target.value)}
-                              className="flex h-10 w-full appearance-none rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#003DA5] disabled:opacity-50"
-                              disabled={loading}
-                            >
-                              {ROLES.map((r) => (
-                                <option key={r.value} value={r.value}>{r.label}</option>
-                              ))}
-                            </select>
-                            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-slate-400">
-                              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
-                              </svg>
-                            </div>
-                          </div>
+                          <Label htmlFor="companyName" className="text-sm text-slate-700">Empresa o Corredora</Label>
+                          <IconInput
+                            icon={Building2}
+                            id="companyName"
+                            value={companyName}
+                            onChange={(e) => setCompanyName(e.target.value)}
+                            placeholder="Ej. Corredora Propulsa SpA"
+                            disabled={loading}
+                          />
+                          <p className="text-xs text-slate-400">
+                            Se creará tu espacio de trabajo con prueba gratis de 14 días · sin tarjeta
+                          </p>
                         </div>
                       </motion.div>
                     )}
@@ -444,7 +451,7 @@ export default function Auth() {
                     {loading ? "Verificando..." : isLogin ? (
                       <><LogIn className="mr-2 h-4 w-4" /> Acceder al Portal</>
                     ) : (
-                      <><UserPlus className="mr-2 h-4 w-4" /> Solicitar Acceso</>
+                      <><UserPlus className="mr-2 h-4 w-4" /> Crear cuenta · 14 días gratis</>
                     )}
                   </Button>
                 </form>
