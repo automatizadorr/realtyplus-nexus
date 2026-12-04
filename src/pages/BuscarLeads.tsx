@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import {
   Radar, Search, Loader2, Send, MapPin, Globe, MessageCircle, Mail as MailIcon,
   Download, History, Trash2, Sparkles, Users, CheckCircle2, Copy, X, XCircle, Save,
+  Facebook, Instagram,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -100,6 +101,47 @@ function download(name: string, content: string, mime = "text/csv;charset=utf-8"
   const a = document.createElement("a");
   a.href = url; a.download = name; a.click();
   URL.revokeObjectURL(url);
+}
+
+// Links sociales detectados (instagram/facebook pueden venir en cualquier campo)
+type LinkSocial = { tipo: "ig" | "fb" | "web"; url: string };
+function linksSociales(l: Lead): LinkSocial[] {
+  const out: LinkSocial[] = [];
+  const ig = (l.instagram || "").trim();
+  const fb = (l.facebook || "").trim();
+  const web = (l.web || "").trim();
+  const esIg = /instagram\.com/i;
+  const esFb = /facebook\.com/i;
+  if (ig && esIg.test(ig)) out.push({ tipo: "ig", url: ig });
+  else if (ig) out.push({ tipo: "ig", url: ig.startsWith("http") ? ig : `https://instagram.com/${ig.replace(/^@/, "")}` });
+  if (fb && esFb.test(fb)) out.push({ tipo: "fb", url: fb });
+  else if (fb) out.push({ tipo: "fb", url: fb.startsWith("http") ? fb : `https://facebook.com/${fb.replace(/^@/, "")}` });
+  if (ig && esFb.test(ig)) out.push({ tipo: "fb", url: ig });
+  if (web && !esIg.test(web) && !esFb.test(web)) out.push({ tipo: "web", url: web });
+  return out;
+}
+
+function LinkSociales({ lead }: { lead: Lead }) {
+  const links = linksSociales(lead);
+  if (!links.length) return null;
+  const icono = { ig: Instagram, fb: Facebook, web: Globe };
+  const color = { ig: "text-fuchsia-600", fb: "text-blue-600", web: "text-[#003DA5]" };
+  return (
+    <span className="ml-2 inline-flex items-center gap-1">
+      {links.map((l) => {
+        const Ico = icono[l.tipo];
+        return (
+          <a
+            key={l.tipo + l.url.slice(0, 40)} href={l.url} target="_blank" rel="noreferrer"
+            onClick={(e) => e.stopPropagation()} aria-label={l.tipo} title={l.url}
+            className={`inline-flex items-center gap-0.5 ${color[l.tipo]} hover:underline`}
+          >
+            <Ico className="h-3 w-3" />
+          </a>
+        );
+      })}
+    </span>
+  );
 }
 
 export default function BuscarLeads() {
@@ -1101,7 +1143,7 @@ export default function BuscarLeads() {
                               <div className="font-medium">{l.nombre || "—"}</div>
                               <div className="flex items-center gap-1 text-xs text-muted-foreground">
                                 <MapPin className="h-3 w-3" /> {l.ciudad || "—"}
-                                {l.web && <a href={l.web} onClick={(e) => e.stopPropagation()} target="_blank" rel="noreferrer" className="ml-2 inline-flex items-center gap-0.5 text-[#003DA5] hover:underline"><Globe className="h-3 w-3" /> web</a>}
+                                <LinkSociales lead={l} />
                               </div>
                             </TableCell>
                             <TableCell className="text-xs">
@@ -1285,6 +1327,7 @@ export default function BuscarLeads() {
                                             </div>
                                             <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                                               <span>{l.ciudad || "—"}</span>
+                                              <LinkSociales lead={l} />
                                               {l.en_campana && (
                                                 <span className="inline-flex items-center gap-0.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-600">
                                                   <Users className="h-2.5 w-2.5" /> {l.pais || "vendedores"}

@@ -1,4 +1,4 @@
-import { Copy, MessageCircle, Mail as MailIcon, Globe, MapPin, Instagram, Check, Users } from "lucide-react";
+import { Copy, MessageCircle, Mail as MailIcon, Globe, MapPin, Instagram, Facebook, Check, Users } from "lucide-react";
 import { useState, useEffect } from "react";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
@@ -120,8 +120,30 @@ export default function LeadDetailDialog({
           </DialogTitle>
           <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" /> {lead.ciudad || "—"}{lead.region ? `, ${lead.region}` : ""}</span>
-            {lead.web && <a href={lead.web} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[#003DA5] hover:underline"><Globe className="h-3 w-3" /> web</a>}
-            {lead.instagram && <span className="inline-flex items-center gap-1"><Instagram className="h-3 w-3" /> {lead.instagram}</span>}
+            {lead.web && !/instagram\.com|facebook\.com/i.test(lead.web) && <a href={lead.web} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[#003DA5] hover:underline"><Globe className="h-3 w-3" /> web</a>}
+            {lead.instagram && (
+              <a
+                href={/^https?:/i.test(lead.instagram) ? lead.instagram : `https://instagram.com/${lead.instagram.replace(/^@/, "")}`}
+                target="_blank" rel="noreferrer"
+                className="inline-flex items-center gap-1 text-fuchsia-600 hover:underline"
+              >
+                <Instagram className="h-3 w-3" /> Instagram
+              </a>
+            )}
+            {lead.facebook && (
+              <a
+                href={/^https?:/i.test(lead.facebook) ? lead.facebook : `https://facebook.com/${lead.facebook.replace(/^@/, "")}`}
+                target="_blank" rel="noreferrer"
+                className="inline-flex items-center gap-1 text-blue-600 hover:underline"
+              >
+                <Facebook className="h-3 w-3" /> Facebook
+              </a>
+            )}
+            {!lead.facebook && /facebook\.com/i.test(lead.instagram || "") && (
+              <a href={lead.instagram} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-600 hover:underline">
+                <Facebook className="h-3 w-3" /> Facebook
+              </a>
+            )}
             {lead.fuente && <span className="text-muted-foreground">· fuente: {lead.fuente}</span>}
           </DialogDescription>
         </DialogHeader>
