@@ -1,4 +1,4 @@
-import { LayoutDashboard, ScanSearch, Megaphone, MessageCircle, Bot, MessagesSquare, Tag, Settings2, LogOut, Mic, ShieldCheck, User, Camera, FolderDown, Mail, MailCheck, Radar, FileText, Kanban, UserCog as Users2, RotateCcw, PieChart, Inbox, Palette, Flame, CalendarDays } from "lucide-react";
+import { LayoutDashboard, ScanSearch, Megaphone, MessageCircle, Bot, MessagesSquare, Tag, Settings2, LogOut, Mic, ShieldCheck, User, Camera, FolderDown, Mail, MailCheck, Radar, FileText, Kanban, UserCog as Users2, RotateCcw, PieChart, Inbox, Palette, Flame, CalendarDays, ListChecks } from "lucide-react";
 import { useState } from "react";
 import lexLogo from "@/assets/lexhouse-logo.webp";
 import { NavLink } from "@/components/NavLink";
@@ -73,6 +73,7 @@ const groups: { label?: string; items: { title: string; url: string; icon: React
       { title: "Escáner · Leads Nuevos", url: "/scanner", icon: ScanSearch },
       { title: "Mensajes · Oportunidades", url: "/automation-inbox", icon: MessagesSquare },
       { title: "Panel de Oportunidades", url: "/automation", icon: Bot },
+      { title: "Secuencias · Correo", url: "/secuencias", icon: ListChecks },
       { title: "Conversión", url: "/conversion", icon: PieChart },
     ],
   },
