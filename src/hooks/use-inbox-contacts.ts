@@ -46,6 +46,11 @@ export function useInboxContacts({ search, filter, tagId, country = "all", dateR
   const [loading, setLoading] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const reqIdRef = useRef(0);
+  const pageRef = useRef(0);
+
+  useEffect(() => {
+    pageRef.current = page;
+  }, [page]);
 
   // Reset page when filters/search change
   useEffect(() => {
@@ -55,9 +60,9 @@ export function useInboxContacts({ search, filter, tagId, country = "all", dateR
   }, [search, filter, tagId, country, dateRange]);
 
   const fetchPage = useCallback(
-    async (pageToFetch: number, replace: boolean) => {
+    async (pageToFetch: number, replace: boolean, silent = false) => {
       const myReq = ++reqIdRef.current;
-      setLoading(true);
+      if (!silent) setLoading(true);
       const from = pageToFetch * pageSize;
       const to = from + pageSize - 1;
 
@@ -103,20 +108,28 @@ export function useInboxContacts({ search, filter, tagId, country = "all", dateR
       if (myReq !== reqIdRef.current) return; // stale
       if (error) {
         console.error("[useInboxContacts]", error);
-        setLoading(false);
+        if (!silent) setLoading(false);
         return;
       }
       const newRows = (data || []) as InboxContactRow[];
       setRows((prev) => (replace ? newRows : [...prev, ...newRows]));
       if (typeof count === "number") setTotal(count);
       setHasMore(newRows.length === pageSize);
-      setLoading(false);
+      if (!silent) setLoading(false);
     },
     [search, filter, tagId, country, dateRange, pageSize],
   );
 
   useEffect(() => {
     fetchPage(0, true);
+    // Sin Realtime en el stack local: refresco silencioso de la lista cada 20 s
+    // (solo en la primera página, para no borrar el scroll infinito).
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === "visible" && pageRef.current === 0) {
+        fetchPage(0, true, true);
+      }
+    }, 20000);
+    return () => window.clearInterval(poll);
   }, [fetchPage]);
 
   const loadMore = useCallback(() => {

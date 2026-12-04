@@ -73,6 +73,7 @@ const groups: { label?: string; items: { title: string; url: string; icon: React
       { title: "Escáner · Leads Nuevos", url: "/scanner", icon: ScanSearch },
       { title: "Mensajes · Oportunidades", url: "/automation-inbox", icon: MessagesSquare },
       { title: "Panel de Oportunidades", url: "/automation", icon: Bot },
+      { title: "Conversión", url: "/conversion", icon: PieChart },
     ],
   },
   {

@@ -44,6 +44,7 @@ export function ChatArea({ selectedContact, onContactUpdate, onBack, allTags, on
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [hasMoreOlder, setHasMoreOlder] = useState(true);
   const [idContacto, setIdContacto] = useState<string | null>(null);
+  const [resumenIA, setResumenIA] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -54,6 +55,7 @@ export function ChatArea({ selectedContact, onContactUpdate, onBack, allTags, on
   const loadingOlderRef = useRef(false);
   const hasMoreOlderRef = useRef(true);
   const phoneBaseRef = useRef<string>("");
+  const initialScrollRef = useRef<string | null>(null);
   const { toast } = useToast();
   const { isAdmin, canWrite, isVendedor } = useRole();
   // El vendedor puede escribir/leer su propio lead (RLS lo acota), pero
@@ -121,6 +123,28 @@ export function ChatArea({ selectedContact, onContactUpdate, onBack, allTags, on
     };
     fetchMessages();
 
+    // Sin Realtime en el stack local: refresco silencioso cada 15 s para que
+    // los mensajes nuevos aparezcan sin recargar la página.
+    const refreshLatest = async () => {
+      if (document.visibilityState !== "visible") return;
+      const { data } = await (supabase as any)
+        .from("vista_mensajes_whatsapp")
+        .select("id, telefono, contenido, direccion, autor, leido, created_at, seq, media_url, media_type")
+        .eq("phone_key", phoneBase)
+        .order("seq", { ascending: false })
+        .limit(PAGE_SIZE);
+      if (!data || data.length === 0) return;
+      const ordered = (data as MensajeWhatsapp[]).slice().reverse();
+      setMessages((prev) => {
+        if (prev.some((m) => String(m.id).startsWith("temp-"))) return prev;
+        const lastPrev = prev[prev.length - 1];
+        const lastNew = ordered[ordered.length - 1];
+        if (prev.length === ordered.length && lastPrev?.id === lastNew?.id) return prev;
+        return ordered;
+      });
+    };
+    const poll = window.setInterval(refreshLatest, 15000);
+
     const channel = supabase
       .channel(`messages-${phoneBase}`)
       .on(
@@ -143,6 +167,7 @@ export function ChatArea({ selectedContact, onContactUpdate, onBack, allTags, on
       .subscribe();
 
     return () => {
+      window.clearInterval(poll);
       supabase.removeChannel(channel);
     };
   }, [selectedContact?.telefono]);
@@ -156,7 +181,29 @@ export function ChatArea({ selectedContact, onContactUpdate, onBack, allTags, on
     setHighlightId(null);
     loadingOlderRef.current = false;
     setLoadingOlder(false);
+    initialScrollRef.current = null;
   }, [selectedContact?.telefono]);
+
+  // Primer render de una conversación: saltar SIEMPRE al último mensaje
+  // (se reintenta por si el layout crece después del primer frame).
+  useEffect(() => {
+    const phone = selectedContact?.telefono;
+    if (!phone || messages.length === 0) return;
+    if (initialScrollRef.current === phone) return;
+    initialScrollRef.current = phone;
+    const jump = () => {
+      const vp = messagesEndRef.current?.closest("[data-radix-scroll-area-viewport]") as HTMLElement | null;
+      if (vp) vp.scrollTop = vp.scrollHeight;
+      else messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+    };
+    requestAnimationFrame(jump);
+    const t1 = window.setTimeout(jump, 250);
+    const t2 = window.setTimeout(jump, 700);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [messages, selectedContact?.telefono]);
 
   // Load id_contacto for the selected contact
   useEffect(() => {
@@ -170,6 +217,22 @@ export function ChatArea({ selectedContact, onContactUpdate, onBack, allTags, on
         .eq("id", selectedContact.id)
         .maybeSingle();
       if (!cancelled && data?.id_contacto) setIdContacto(String(data.id_contacto));
+    })();
+    return () => { cancelled = true; };
+  }, [selectedContact?.id]);
+
+  // Resumen IA de la conversación (lo escribe el cron de clasificación diario)
+  useEffect(() => {
+    let cancelled = false;
+    setResumenIA(null);
+    if (!selectedContact?.id) return;
+    (async () => {
+      const { data } = await (supabase as any)
+        .from("leads_campana")
+        .select("resumen_ia")
+        .eq("id", selectedContact.id)
+        .maybeSingle();
+      if (!cancelled) setResumenIA(data?.resumen_ia || null);
     })();
     return () => { cancelled = true; };
   }, [selectedContact?.id]);
@@ -511,6 +574,16 @@ export function ChatArea({ selectedContact, onContactUpdate, onBack, allTags, on
             />
           </div>
         </div>
+
+        {resumenIA && (
+          <div className="px-3 sm:px-4 py-2 border-b bg-primary/5 text-xs text-muted-foreground flex items-start gap-2">
+            <Bot className="h-3.5 w-3.5 mt-0.5 shrink-0 text-primary" />
+            <p className="leading-relaxed">
+              <span className="font-medium text-foreground">Resumen IA: </span>
+              {resumenIA}
+            </p>
+          </div>
+        )}
 
         {searchOpen && (
           <ChatSearchBar

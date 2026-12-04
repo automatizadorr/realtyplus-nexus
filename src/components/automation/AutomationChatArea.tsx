@@ -72,6 +72,7 @@ export function AutomationChatArea({ selectedContact, onBack, allTags = [] }: Pr
   const oldestSortTsRef = useRef<string | null>(null);
   const loadingOlderRef = useRef(false);
   const hasMoreOlderRef = useRef(true);
+  const initialScrollRef = useRef<string | null>(null);
   const phoneRef = useRef<string>("");
   const realtimeRefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { toast } = useToast();
@@ -119,6 +120,28 @@ export function AutomationChatArea({ selectedContact, onBack, allTags = [] }: Pr
       await (supabase as any).rpc("marcar_leidos_conversacion", { p_phone_key: phoneKey });
     };
     fetchMessages();
+
+    // Sin Realtime en el stack local: refresco silencioso cada 15 s para que
+    // los mensajes nuevos aparezcan sin recargar la página.
+    const refreshLatest = async () => {
+      if (document.visibilityState !== "visible") return;
+      const { data } = await (supabase as any)
+        .from("vista_mensajes_automatizacion")
+        .select("*")
+        .eq("phone_key", phoneKey)
+        .order("sort_ts", { ascending: false })
+        .limit(PAGE_SIZE);
+      if (!data || data.length === 0) return;
+      const ordered = (data as MensajeAuto[]).slice().reverse();
+      setMessages((prev) => {
+        if (prev.some((m) => String(m.id).startsWith("temp-"))) return prev;
+        const lastPrev = prev[prev.length - 1];
+        const lastNew = ordered[ordered.length - 1];
+        if (prev.length === ordered.length && lastPrev?.id === lastNew?.id) return prev;
+        return ordered;
+      });
+    };
+    const poll = window.setInterval(refreshLatest, 15000);
 
     const handleIncomingMsg = (raw: Record<string, unknown>, table: "mensajes_automatizacion" | "mensajes_whatsapp") => {
       const telefono = (raw.telefono as string) ?? "";
@@ -195,6 +218,7 @@ export function AutomationChatArea({ selectedContact, onBack, allTags = [] }: Pr
       .subscribe();
 
     return () => {
+      window.clearInterval(poll);
       supabase.removeChannel(channel);
       if (realtimeRefetchTimerRef.current) clearTimeout(realtimeRefetchTimerRef.current);
     };
@@ -206,7 +230,31 @@ export function AutomationChatArea({ selectedContact, onBack, allTags = [] }: Pr
     isAtBottomRef.current = true;
     lastInboundIdRef.current = null;
     setHighlightId(null);
+    initialScrollRef.current = null;
   }, [selectedContact?.telefono]);
+
+  // Primer render de una conversación: saltar SIEMPRE al último mensaje.
+  // Se reintenta porque las burbujas usan animación de entrada y el alto del
+  // hilo crece después del primer frame (el scroll "smooth" no corre si el
+  // hilo es más alto que la ventana).
+  useEffect(() => {
+    const phone = selectedContact?.telefono;
+    if (!phone || messages.length === 0) return;
+    if (initialScrollRef.current === phone) return;
+    initialScrollRef.current = phone;
+    const jump = () => {
+      const vp = messagesEndRef.current?.closest("[data-radix-scroll-area-viewport]") as HTMLElement | null;
+      if (vp) vp.scrollTop = vp.scrollHeight;
+      else messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+    };
+    requestAnimationFrame(jump);
+    const t1 = window.setTimeout(jump, 250);
+    const t2 = window.setTimeout(jump, 700);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [messages, selectedContact?.telefono]);
 
   // id_contacto desde leads_escaner
   useEffect(() => {

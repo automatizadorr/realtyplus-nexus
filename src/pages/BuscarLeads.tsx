@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   Radar, Search, Loader2, Send, MapPin, Globe, MessageCircle, Mail as MailIcon,
-  Download, History, Trash2, Sparkles, Users, CheckCircle2, Copy, X, XCircle,
+  Download, History, Trash2, Sparkles, Users, CheckCircle2, Copy, X, XCircle, Save,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -21,6 +21,9 @@ import { useRole } from "@/hooks/use-is-admin";
 import { PAISES_PROSPECCION } from "@/lib/paises";
 import LeadDetailDialog, { type Lead, waLink } from "@/components/prospeccion/LeadDetailDialog";
 import ReactivacionTab from "@/components/prospeccion/ReactivacionTab";
+
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || "http://localhost:3002";
+const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "";
 
 type Stats = {
   total?: number; con_email?: number; con_whatsapp?: number;
@@ -54,7 +57,12 @@ const ESTADOS_ORDER = ["nuevo", "contactado", "respondio", "cliente", "descartad
 const ESTADO_LABEL: Record<string, string> = {
   nuevo: "Nuevo", contactado: "Contactado", respondio: "Respondió", cliente: "Cliente", descartado: "Descartado",
 };
-const SCORE_HINT = "0–100: qué tan probable es que este negocio necesite tu servicio.";
+const SCORE_HINT = "0-100: qué tan probable es que este negocio necesite tu servicio.";
+
+type SegmentoGuardado = {
+  id: string; nombre: string; criterio: string;
+  filtros: Record<string, unknown>; total: number | null;
+};
 
 function tipoBadge(tipo?: string) {
   const t = (tipo || "").toLowerCase();
@@ -135,6 +143,19 @@ export default function BuscarLeads() {
   const [bulkPais, setBulkPais] = useState("");
   const [bulkPaisExp, setBulkPaisExp] = useState("");
 
+  // Segmentación IA (buscador inteligente)
+  const [aiCriterio, setAiCriterio] = useState("");
+  const [aiResumen, setAiResumen] = useState<string | null>(null);
+  const [aiFiltros, setAiFiltros] = useState<Record<string, unknown> | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [vistaGrupos, setVistaGrupos] = useState(false);
+  const [chipWa, setChipWa] = useState(false);
+  const [chipIg, setChipIg] = useState(false);
+  const [chipScore, setChipScore] = useState(false);
+  const [chipSinGest, setChipSinGest] = useState(false);
+  const [segGuardados, setSegGuardados] = useState<SegmentoGuardado[]>([]);
+
   // Las tablas prospeccion_* aún no están en el types.ts generado (se regenera desde
   // Lovable). Accesor sin tipos solo para esas tablas/RPC nuevas.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -160,6 +181,22 @@ export default function BuscarLeads() {
     if (estadoFilter !== "all") list = list.filter((l) => (l.estado_gestion || "nuevo") === estadoFilter);
     if (soloEmail) list = list.filter((l) => (l.email || "").trim());
     if (ocultarDescartar) list = list.filter((l) => !(l.tipo_lead || "").trim().toLowerCase().includes("descart"));
+    // Filtros del segmentador IA
+    const af = aiFiltros as Record<string, any> | null;
+    if (af?.tipo_lead) list = list.filter((l) => ((l.tipo_lead || "Nuevo").trim().toLowerCase() === String(af.tipo_lead).toLowerCase()));
+    if (af?.estado_gestion) list = list.filter((l) => ((l.estado_gestion || "nuevo").toLowerCase() === String(af.estado_gestion).toLowerCase()));
+    if (af?.nivel) list = list.filter((l) => ((l.nivel || "").toLowerCase() === String(af.nivel).toLowerCase()));
+    if (af?.min_score) list = list.filter((l) => (l.score ?? 0) >= Number(af.min_score));
+    if (af?.ciudad) list = list.filter((l) => ((l.ciudad || "").toLowerCase().includes(String(af.ciudad).toLowerCase())));
+    if (af?.con_whatsapp) list = list.filter((l) => ((l.whatsapp || l.telefono || "") as string).trim());
+    if (af?.con_instagram) list = list.filter((l) => ((l.instagram || "") as string).trim());
+    if (af?.con_email) list = list.filter((l) => ((l.email || "") as string).trim());
+    if (af?.sin_gestionar) list = list.filter((l) => !(l.estado_gestion || "").trim() || (l.estado_gestion || "").toLowerCase() === "nuevo");
+    // Chips rápidos
+    if (chipWa) list = list.filter((l) => ((l.whatsapp || l.telefono || "") as string).trim());
+    if (chipIg) list = list.filter((l) => ((l.instagram || "") as string).trim());
+    if (chipScore) list = list.filter((l) => (l.score ?? 0) >= 70);
+    if (chipSinGest) list = list.filter((l) => !(l.estado_gestion || "").trim() || (l.estado_gestion || "").toLowerCase() === "nuevo");
     return [...list].sort((a, b) => {
       const scoreSort = ordenScore === "desc" ? (b.score ?? 0) - (a.score ?? 0) : (a.score ?? 0) - (b.score ?? 0);
       if (!soloWhatsapp) return scoreSort;
@@ -168,7 +205,24 @@ export default function BuscarLeads() {
       if (aWa !== bWa) return aWa ? -1 : 1;
       return scoreSort;
     });
-  }, [leads, tipoFilter, estadoFilter, soloEmail, ocultarDescartar, ordenScore, soloWhatsapp]);
+  }, [leads, tipoFilter, estadoFilter, soloEmail, ocultarDescartar, ordenScore, soloWhatsapp, aiFiltros, chipWa, chipIg, chipScore, chipSinGest]);
+
+  // Grupos por tipo de lead (vista agrupada)
+  const grupos = useMemo(() => {
+    const map = new Map<string, Lead[]>();
+    for (const l of filtered) {
+      const t = (l.tipo_lead || "Nuevo").trim();
+      if (!map.has(t)) map.set(t, []);
+      map.get(t)!.push(l);
+    }
+    return [...map.entries()].map(([tipo, arr]) => {
+      const ciudades = new Map<string, number>();
+      arr.forEach((l) => { const c = (l.ciudad || "").trim() || "(sin ciudad)"; ciudades.set(c, (ciudades.get(c) ?? 0) + 1); });
+      const top = [...ciudades.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+      const prom = Math.round(arr.reduce((a, l) => a + (l.score ?? 0), 0) / (arr.length || 1));
+      return { tipo, leads: arr, total: arr.length, prom, ciudades: top };
+    }).sort((a, b) => b.total - a.total);
+  }, [filtered]);
 
   const conEmailFiltrado = filtered.filter((l) => (l.email || "").trim()).length;
 
@@ -199,6 +253,61 @@ export default function BuscarLeads() {
   const limpiarFiltros = () => {
     setTipoFilter("all"); setEstadoFilter("all"); setSoloEmail(false);
     setOcultarDescartar(false); setOrdenScore("desc"); setSelected(new Set());
+    setChipWa(false); setChipIg(false); setChipScore(false); setChipSinGest(false);
+    setAiFiltros(null); setAiResumen(null);
+  };
+
+  // ===== Segmentador IA =====
+  const segmentarIA = async (criterioOverride?: string) => {
+    const c = (criterioOverride ?? aiCriterio).trim();
+    if (!c) return;
+    setAiLoading(true); setAiError(null);
+    try {
+      const { data, error } = await sb.functions.invoke("segmentador-prospeccion", { body: { criterio: c } });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      setAiResumen(data.resumen || null);
+      setAiFiltros(data.filtros || null);
+      if (Array.isArray(data.leads)) setLeads(data.leads as Lead[]);
+      setStats(null);
+      setSelected(new Set());
+      toast({ title: `Segmento listo: ${data.total} leads`, description: data.resumen || undefined });
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      setAiError(m);
+      toast({ title: "No se pudo segmentar", description: m, variant: "destructive" });
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const cargarSegmentos = useCallback(async () => {
+    const { data } = await sb
+      .from("segmentos_guardados")
+      .select("id, nombre, criterio, filtros, total")
+      .order("created_at", { ascending: false })
+      .limit(20);
+    setSegGuardados((data || []) as SegmentoGuardado[]);
+  }, []);
+  useEffect(() => { cargarSegmentos(); }, [cargarSegmentos]);
+
+  const guardarSegmento = async () => {
+    if (!aiCriterio.trim() || !aiFiltros) return;
+    const nombre = window.prompt("Nombre del segmento", aiCriterio.slice(0, 40));
+    if (!nombre) return;
+    const uid = (await supabase.auth.getUser()).data.user?.id;
+    if (!uid) { toast({ title: "Sesión expirada", variant: "destructive" }); return; }
+    const { error } = await sb.from("segmentos_guardados").insert({
+      user_id: uid, nombre, criterio: aiCriterio, filtros: aiFiltros, total: filtered.length,
+    });
+    if (error) { toast({ title: "No se pudo guardar", description: error.message, variant: "destructive" }); return; }
+    toast({ title: "Segmento guardado", description: `${nombre} · ${filtered.length} leads` });
+    cargarSegmentos();
+  };
+
+  const borrarSegmento = async (id: string) => {
+    await sb.from("segmentos_guardados").delete().eq("id", id);
+    setSegGuardados((prev) => prev.filter((s) => s.id !== id));
   };
 
   const abrirDetalle = (l: Lead) => { setDetail(l); setDetailOpen(true); };
@@ -211,18 +320,152 @@ export default function BuscarLeads() {
     setLoading(true); setLeads(null); setStats(null); setRepetidos(0);
     setSearchError(null); setRawRespuesta(null); setSelected(new Set());
     try {
-      const { data, error } = await supabase.functions.invoke("buscar-leads", {
-        body: { nicho, ciudad, servicio, cantidad, excluir_repetidos: excluirRepetidos, solo_whatsapp: soloWhatsapp },
+      // 1. Búsqueda vía Edge Function buscar-leads (NEXUS):
+      //    Perplexity Sonar (búsqueda web real) + dedupe + historial persistido en BD.
+      const sess = await supabase.auth.getSession();
+      const token = sess?.data?.session?.access_token;
+      if (!token) throw new Error("Sesión expirada: vuelve a entrar.");
+      console.log('Buscando leads via buscar-leads (nexus):', `${nicho.trim()} en ${ciudad.trim()}`);
+
+      const fnRes = await fetch(`${SUPABASE_URL}/functions/v1/buscar-leads`, {
+        method: "POST",
+        headers: {
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          nicho: nicho.trim(),
+          ciudad: ciudad.trim(),
+          cantidad: Number(cantidad) || 15,
+        }),
       });
-      if (error) throw error;
-      if (data?.error && !data?.leads?.length) {
-        if (typeof data?.raw === "string" && data.raw) setRawRespuesta(data.raw.slice(0, 2500));
-        throw new Error(data.error);
+
+      if (!fnRes.ok) {
+        const errorText = await fnRes.text();
+        throw new Error(`buscar-leads HTTP ${fnRes.status}: ${errorText}`);
       }
-      const found: Lead[] = data?.leads ?? [];
+
+      const fnData: any = await fnRes.json();
+      if (fnData.error) throw new Error(fnData.error);
+      console.log(`buscar-leads nuevos=${fnData.nuevos} repetidos=${fnData.repetidos} busqueda=${fnData.busqueda_id}`);
+
+      // La función ya persiste los leads (con creado_por del usuario y dedupe):
+      // NO se vuelve a guardar aquí para no duplicar.
+      const found: Lead[] = (fnData.leads || []).map((l: any) => ({
+        id: l.id || (l.nombre + "-" + (l.telefono || "")),
+        nombre: l.nombre || "",
+        telefono: l.telefono || "",
+        email: l.email || "",
+        ciudad: l.ciudad || ciudad.trim(),
+        pais: "CL",
+        estado: "nuevo",
+        fuente: l.fuente || "perplexity",
+        score: l.score || 0,
+        nivel: String(l.nivel || "media").toLowerCase(),
+        tipo_lead: l.tipo_lead || "Oportunidad caliente",
+        propuesta_valor: l.propuesta_valor || "",
+        mensaje_whatsapp: l.mensaje_whatsapp || "",
+        web: l.web || "",
+        whatsapp: l.whatsapp || l.telefono || "",
+        instagram: l.instagram || "",
+        direccion: l.direccion || "",
+        region: l.region || ciudad.trim(),
+        notas: Array.isArray(l.problemas) && l.problemas.length ? String(l.problemas[0]) : "",
+        mensaje_email: l.mensaje_email || "",
+        origen: "búsqueda nexus (perplexity)",
+        campaign_name: `Búsqueda: ${nicho.trim()} ${ciudad.trim()}`,
+      }));
+
       setLeads(found);
-      setStats(data?.stats ?? null);
-      setRepetidos(data?.repetidos ?? 0);
+      if (fnData.stats) {
+        setStats(fnData.stats);
+      } else {
+        setStats({
+          total: found.length,
+          con_email: found.filter(f => f.email).length,
+          con_whatsapp: found.length,
+          sin_web_pct: 100,
+          sin_email_pct: Math.round(((found.length - found.filter(f => f.email).length) / Math.max(found.length, 1)) * 100),
+          con_instagram_pct: 0,
+          score_promedio: found.length > 0 ? Math.round(found.reduce((s, l) => s + (l.score || 0), 0) / found.length) : 0,
+          distribucion_tipo: {},
+        });
+      }
+      setRepetidos(fnData.repetidos || 0);
+      toast({
+        title: `${found.length} leads encontrados`,
+        description: found.length
+          ? `${fnData.nuevos ?? found.length} nuevos${fnData.repetidos ? ` · ${fnData.repetidos} ya en tu historial` : ""}. Guardados en el historial.`
+          : "Prueba con otra ciudad o rubro más amplio.",
+        variant: found.length ? "default" : "destructive",
+      });
+      return;
+    } catch (e) {
+      console.warn('Búsqueda via proxy falló:', e);
+    }
+
+    // 3. Si el proxy falla, usar BD local
+    try {
+      const ciudadFilter = ciudad.trim() ? `ciudad=ilike.%25${encodeURIComponent(ciudad.trim())}%25` : '';
+      const url = `${SUPABASE_URL}/prospeccion_leads?select=*&${ciudadFilter}&order=created_at.desc&limit=${cantidad}`;
+      console.log('URL de búsqueda local:', url);
+      const res = await fetch(url, {
+        method: "GET",
+        headers: {
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+        },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+      const data: any[] = await res.json();
+
+      // Filtrar por nicho en el frontend (PostgREST no soporta OR fácilmente)
+      const dataFiltrada = nicho.trim()
+        ? data.filter((l: any) => {
+            const tipo = (l.tipo_lead || '').toLowerCase();
+            const origen = (l.origen || '').toLowerCase();
+            const fuente = (l.fuente || '').toLowerCase();
+            const n = nicho.trim().toLowerCase();
+            return tipo.includes(n) || origen.includes(n) || fuente.includes(n);
+          })
+        : data;
+
+      const found: Lead[] = dataFiltrada.map((l) => ({
+        id: l.id,
+        nombre: l.nombre || "",
+        telefono: l.telefono || "",
+        email: l.email || "",
+        ciudad: l.ciudad || "",
+        pais: l.pais || "",
+        estado: l.estado || "nuevo",
+        fuente: l.fuente || "",
+        score: l.score || 0,
+        nivel: l.nivel || "medio",
+        tipo_lead: l.tipo_lead || "Oportunidad caliente",
+        propuesta_valor: l.propuesta_valor || "",
+        mensaje_whatsapp: l.mensaje_whatsapp || "",
+        web: l.web || "",
+        whatsapp: l.whatsapp || l.telefono || "",
+        instagram: l.instagram || "",
+        direccion: l.direccion || "",
+        region: l.region || "",
+        notas: l.notas || "",
+        mensaje_email: l.mensaje_email || "",
+        origen: l.origen || "búsqueda local",
+        campaign_name: l.campaign_name || "",
+      }));
+      setLeads(found);
+      setStats({
+        total: found.length,
+        con_email: found.filter(f => f.email).length,
+        con_whatsapp: found.length,
+        sin_web_pct: 100,
+        sin_email_pct: Math.round(((found.length - found.filter(f => f.email).length) / Math.max(found.length, 1)) * 100),
+        con_instagram_pct: 0,
+        score_promedio: found.length > 0 ? Math.round(found.reduce((s, l) => s + (l.score || 0), 0) / found.length) : 0,
+        distribucion_tipo: {},
+      });
+      setRepetidos(0);
       toast({
         title: `${found.length} leads`,
         description: found.length
@@ -231,8 +474,9 @@ export default function BuscarLeads() {
         variant: found.length ? "default" : "destructive",
       });
     } catch (e) {
-      setSearchError(e instanceof Error ? e.message : String(e));
-      toast({ title: "Error en la búsqueda", description: e instanceof Error ? e.message : String(e), variant: "destructive" });
+      const errorMsg = e instanceof Error ? e.message : (typeof e === 'object' ? JSON.stringify(e) : String(e));
+      setSearchError(errorMsg);
+      toast({ title: "Error en la búsqueda", description: errorMsg, variant: "destructive" });
     } finally {
       setLoading(false);
     }
@@ -553,6 +797,88 @@ export default function BuscarLeads() {
             </div>
           )}
 
+          {/* Segmentar con IA */}
+          <Card className="border-[#003DA5]/30">
+            <CardHeader className="pb-2">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Sparkles className="h-4 w-4 text-[#003DA5]" /> Segmentar con IA
+                <Badge variant="outline" className="text-[10px]">IA</Badge>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  value={aiCriterio}
+                  onChange={(e) => setAiCriterio(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter" && !aiLoading) segmentarIA(); }}
+                  placeholder='p. ej. "las más calientes de La Serena con Instagram y sin gestionar"'
+                />
+                <Button type="button" onClick={() => segmentarIA()} disabled={aiLoading || !aiCriterio.trim()} className="gap-1.5 shrink-0">
+                  {aiLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                  {aiLoading ? "Analizando…" : "Analizar"}
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {([
+                  ["Con WhatsApp", chipWa, setChipWa],
+                  ["Con Instagram", chipIg, setChipIg],
+                  ["Score ≥ 70", chipScore, setChipScore],
+                  ["Sin gestionar", chipSinGest, setChipSinGest],
+                ] as const).map(([label, on, set]) => (
+                  <button
+                    key={label} type="button"
+                    onClick={() => set(!on)}
+                    className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                      on ? "border-[#003DA5] bg-[#003DA5] text-white" : "border-input hover:bg-muted"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+                {(chipWa || chipIg || chipScore || chipSinGest) && (
+                  <Button type="button" variant="ghost" size="sm" className="h-7 gap-1 text-muted-foreground" onClick={() => { setChipWa(false); setChipIg(false); setChipScore(false); setChipSinGest(false); }}>
+                    <X className="h-3 w-3" /> Quitar chips
+                  </Button>
+                )}
+                <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+                  <Switch checked={vistaGrupos} onCheckedChange={setVistaGrupos} /> Vista agrupada
+                </label>
+              </div>
+              {aiError && <p className="text-xs text-rose-600">{aiError}</p>}
+              {aiResumen && (
+                <div className="rounded-lg border border-[#003DA5]/20 bg-[#003DA5]/5 p-3 text-sm">
+                  <div className="flex items-start gap-2">
+                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#003DA5]" />
+                    <p className="leading-relaxed">{aiResumen}</p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" className="h-8 gap-1.5" onClick={guardarSegmento}>
+                      <Save className="h-3.5 w-3.5" /> Guardar segmento
+                    </Button>
+                    <Button type="button" size="sm" variant="ghost" className="h-8 gap-1.5 text-muted-foreground" onClick={() => { setAiFiltros(null); setAiResumen(null); }}>
+                      <X className="h-3.5 w-3.5" /> Quitar segmento
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {segGuardados.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-muted-foreground">Guardados:</span>
+                  {segGuardados.map((s) => (
+                    <span key={s.id} className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs">
+                      <button type="button" className="font-medium hover:text-[#003DA5]" onClick={() => { setAiCriterio(s.criterio); segmentarIA(s.criterio); }}>
+                        {s.nombre}
+                      </button>
+                      <button type="button" aria-label="Eliminar segmento" className="text-muted-foreground hover:text-rose-600" onClick={() => borrarSegmento(s.id)}>
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           {/* Resultados */}
           {leads && (
             <Card>
@@ -685,7 +1011,42 @@ export default function BuscarLeads() {
                   </div>
                 )}
 
-                {leads.length === 0 ? (
+                {vistaGrupos && filtered.length > 0 && (
+                  <div className="mb-3 space-y-2.5">
+                    {grupos.map((g) => {
+                      const dot = TIPO_DOT[g.tipo as keyof typeof TIPO_DOT] || "#94a3b8";
+                      const short = TIPO_SHORT[g.tipo as keyof typeof TIPO_SHORT] || g.tipo;
+                      return (
+                        <button
+                          key={g.tipo} type="button"
+                          onClick={() => { setTipoFilter(g.tipo); setVistaGrupos(false); }}
+                          className="w-full rounded-lg border p-3 text-left transition hover:border-[#003DA5]/40 hover:bg-muted/40"
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="flex items-center gap-2 text-sm font-semibold">
+                              <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: dot }} />
+                              {short}
+                              <Badge variant="secondary">{g.total}</Badge>
+                              <Badge variant="outline">score prom. {g.prom}</Badge>
+                            </span>
+                            <span className="text-xs text-muted-foreground">Ver en tabla →</span>
+                          </div>
+                          {g.ciudades.length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {g.ciudades.map(([c, n]) => (
+                                <span key={c} className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                                  {c} · {n}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {vistaGrupos ? null : leads.length === 0 ? (
                   <div className="rounded-lg border border-dashed py-10 text-center text-sm text-muted-foreground">
                     No se encontraron leads nuevos. Prueba otra ciudad, un rubro más amplio, o desactiva el filtro de repetidos.
                   </div>
