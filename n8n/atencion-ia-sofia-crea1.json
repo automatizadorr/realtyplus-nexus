@@ -301,6 +301,26 @@
             {
               "fieldId": "estado_envio",
               "fieldValue": "={{ $json.statuses[0].status }}"
+            },
+            {
+              "fieldId": "leido",
+              "fieldValue": "={{ $json.statuses[0].status === 'read' }}"
+            },
+            {
+              "fieldId": "conversation_id",
+              "fieldValue": "={{ $json.statuses[0].conversation?.id ?? null }}"
+            },
+            {
+              "fieldId": "pricing_category",
+              "fieldValue": "={{ $json.statuses[0].pricing?.category ?? null }}"
+            },
+            {
+              "fieldId": "pricing_model",
+              "fieldValue": "={{ $json.statuses[0].pricing?.pricing_model ?? null }}"
+            },
+            {
+              "fieldId": "billable",
+              "fieldValue": "={{ $json.statuses[0].pricing?.billable ?? null }}"
             }
           ]
         }
@@ -398,6 +418,26 @@
             {
               "fieldId": "estado_envio",
               "fieldValue": "={{ $json.statuses[0].status }}"
+            },
+            {
+              "fieldId": "leido",
+              "fieldValue": "={{ $json.statuses[0].status === 'read' }}"
+            },
+            {
+              "fieldId": "conversation_id",
+              "fieldValue": "={{ $json.statuses[0].conversation?.id ?? null }}"
+            },
+            {
+              "fieldId": "pricing_category",
+              "fieldValue": "={{ $json.statuses[0].pricing?.category ?? null }}"
+            },
+            {
+              "fieldId": "pricing_model",
+              "fieldValue": "={{ $json.statuses[0].pricing?.pricing_model ?? null }}"
+            },
+            {
+              "fieldId": "billable",
+              "fieldValue": "={{ $json.statuses[0].pricing?.billable ?? null }}"
             }
           ]
         }
