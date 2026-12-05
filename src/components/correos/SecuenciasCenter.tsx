@@ -22,11 +22,16 @@ type SeqStats = {
 };
 type PasoStats = {
   secuencia_id: string; paso: number; dias_desde_inicio: number;
-  hora_envio: string; asunto: string; total: number; programados: number;
-  enviados: number; fallidos: number; pausados: number; entregados: number;
-  abiertos: number; clicks: number;
+  hora_envio: string; asunto: string; asunto_b: string | null; total: number;
+  programados: number; enviados: number; fallidos: number; pausados: number;
+  entregados: number; abiertos: number; clicks: number;
+  enviados_a: number; enviados_b: number; programados_a: number; programados_b: number;
+  abiertos_a: number; abiertos_b: number; clicks_a: number; clicks_b: number;
 };
-type PasoDef = { id: string; paso: number; dias_desde_inicio: number; hora_envio: string; asunto: string };
+type PasoDef = {
+  id: string; paso: number; dias_desde_inicio: number; hora_envio: string;
+  asunto: string; asunto_b: string | null;
+};
 type AudRow = {
   id: string; email: string; nombre: string | null; paso: number;
   estado: string; enviar_en: string; error: string | null;
@@ -101,19 +106,21 @@ function PasoCard({
   onEliminar: (def: PasoDef) => Promise<void>;
 }) {
   const [draft, setDraft] = useState({
-    asunto: def.asunto, hora_envio: def.hora_envio,
+    asunto: def.asunto, asunto_b: def.asunto_b ?? "", hora_envio: def.hora_envio,
     dias_desde_inicio: def.dias_desde_inicio, cuerpo,
   });
   const [saving, setSaving] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const sucio =
-    draft.asunto !== def.asunto || draft.hora_envio !== def.hora_envio ||
+    draft.asunto !== def.asunto || (draft.asunto_b !== (def.asunto_b ?? "")) ||
+    draft.hora_envio !== def.hora_envio ||
     draft.dias_desde_inicio !== def.dias_desde_inicio || draft.cuerpo !== cuerpo;
 
   const guardar = async () => {
     setSaving(true);
     await onSave(def.id, {
-      asunto: draft.asunto, hora_envio: draft.hora_envio,
+      asunto: draft.asunto, asunto_b: draft.asunto_b.trim() || null,
+      hora_envio: draft.hora_envio,
       dias_desde_inicio: Number(draft.dias_desde_inicio) || 0, cuerpo: draft.cuerpo,
     });
     setSaving(false);
@@ -156,6 +163,13 @@ function PasoCard({
             aria-label={`Asunto del paso ${def.paso}`}
             className="text-sm"
           />
+          <Input
+            value={draft.asunto_b}
+            onChange={(e) => setDraft((d) => ({ ...d, asunto_b: e.target.value }))}
+            aria-label={`Asunto B del paso ${def.paso}`}
+            placeholder="Asunto B (opcional — A/B test: la mitad recibe esta versión)"
+            className="text-sm border-dashed"
+          />
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <label className="flex items-center gap-1">
               Día
@@ -186,6 +200,28 @@ function PasoCard({
               <Trash2 className="h-3.5 w-3.5" /> Eliminar paso
             </Button>
           </div>
+          {/* Estadisticas A/B cuando hay variante B en juego */}
+          {stat && (stat.enviados_a > 0 || stat.enviados_b > 0) && (draft.asunto_b || stat.enviados_b > 0) && (
+            <div className="grid gap-2 rounded-lg border border-dashed p-2 text-[11px] sm:grid-cols-2">
+              {([
+                { v: "A", env: stat.enviados_a, ab: stat.abiertos_a, cl: stat.clicks_a, dot: "bg-sky-500" },
+                { v: "B", env: stat.enviados_b, ab: stat.abiertos_b, cl: stat.clicks_b, dot: "bg-fuchsia-500" },
+              ] as const).map((x) => {
+                const tasa = x.env > 0 ? Math.round((x.ab / x.env) * 1000) / 10 : null;
+                return (
+                  <div key={x.v} className="rounded-md border p-2">
+                    <div className="flex items-center gap-1.5 font-semibold">
+                      <span className={`inline-block h-2 w-2 rounded-full ${x.dot}`} /> Variante {x.v}
+                    </div>
+                    <div className="text-muted-foreground">
+                      {nf(x.env)} enviados · {nf(x.ab)} abiertos {tasa != null ? `(${tasa}%)` : ""} · {nf(x.cl)} clicks
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {/* Editor del cuerpo */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
@@ -262,7 +298,7 @@ export default function SecuenciasCenter() {
 
   const cargarPasos = useCallback(async (secuenciaId: string) => {
     const [{ data: defs }, { data: stats }, { data: aud }] = await Promise.all([
-      sb.from("secuencias_correo_pasos").select("id, paso, dias_desde_inicio, hora_envio, asunto, cuerpo").eq("secuencia_id", secuenciaId).order("paso"),
+      sb.from("secuencias_correo_pasos").select("id, paso, dias_desde_inicio, hora_envio, asunto, asunto_b, cuerpo").eq("secuencia_id", secuenciaId).order("paso"),
       sb.from("vista_secuencia_pasos").select("*").eq("secuencia_id", secuenciaId).order("paso"),
       sb.from("secuencia_envios_programados").select("id, email, nombre, paso, estado, enviar_en, error").eq("secuencia_id", secuenciaId).order("paso").limit(300),
     ]);
