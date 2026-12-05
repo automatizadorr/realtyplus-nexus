@@ -12,12 +12,13 @@ export const corsHeaders = {
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const HORA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const TZ = "America/Santiago";
-export const LIMITE_DIA = 200; // 2 cuentas Resend gratis: 100 + 100 = 200 correos/día.
+export const CORREOS_POR_CUENTA = 100;
+export const LIMITE_DIA = CORREOS_POR_CUENTA * 4; // 4 cuentas Resend gratis: 4 × 100 = 400 correos/día.
 
 // Modo de remitente elegido por el vendedor (vendedores.remitente_modo).
-//   auto        -> alterna las dos cuentas Resend (200/dia entre ambas)
-//   resend1     -> fija send.lexhouse-ai.com (100/dia)
-//   resend2     -> fija lexhouse-ai.online   (100/dia)
+//   auto        -> alterna todas las cuentas Resend configuradas (400/dia con 4)
+//   resend1     -> fija la cuenta 1 (100/dia)
+//   resend2     -> fija la cuenta 2 (100/dia)
 //   particular  -> el vendedor manda desde su propio correo; el envio no pasa
 //                  por aqui (lo abre su cliente de correo), asi que si llega
 //                  igual se trata como "auto".
@@ -27,25 +28,48 @@ export function normalizarModo(v: unknown): RemitenteModo {
   return v === "resend1" || v === "resend2" || v === "particular" ? v : "auto";
 }
 
-/** Cupo diario segun el modo: fijar una sola cuenta corta el cupo a la mitad. */
+/** Cupo diario segun el modo: fijar una sola cuenta corta el cupo a 100. */
 export function limiteDiaPara(modo: RemitenteModo): number {
-  return modo === "resend1" || modo === "resend2" ? LIMITE_DIA / 2 : LIMITE_DIA;
+  return modo === "resend1" || modo === "resend2"
+    ? CORREOS_POR_CUENTA
+    : CORREOS_POR_CUENTA * resendCuentas().length;
 }
 
-export function resendKeyFor(i: number, modo: RemitenteModo = "auto"): { key: string; index: number; domain: string } {
-  const k1 = Deno.env.get("RESEND_API_KEY_1");
-  const k2 = Deno.env.get("RESEND_API_KEY_2");
+export type ResendCuenta = { key: string; index: number; domain: string };
+
+/** Cuentas Resend configuradas, en orden. Las que no tienen clave se omiten. */
+export function resendCuentas(): ResendCuenta[] {
   const fallback = Deno.env.get("RESEND_API_KEY");
-  const key1 = k1 || fallback;
-  if (!key1) throw new Error("Falta RESEND_API_KEY_1 o RESEND_API_KEY (fallback)");
-  const cuenta1 = { key: key1, index: 0, domain: "send.lexhouse-ai.com" };
-  if (!k2) return cuenta1;
-  const cuenta2 = { key: k2, index: 1, domain: "lexhouse-ai.online" };
+  const defs = [
+    { key: Deno.env.get("RESEND_API_KEY_1") || fallback, domain: Deno.env.get("RESEND_DOMAIN_1"), index: 0, porDefecto: "send.lexhouse-ai.com" },
+    { key: Deno.env.get("RESEND_API_KEY_2"), domain: Deno.env.get("RESEND_DOMAIN_2"), index: 1, porDefecto: "lexhouse-ai.online" },
+    { key: Deno.env.get("RESEND_API_KEY_3"), domain: Deno.env.get("RESEND_DOMAIN_3"), index: 2, porDefecto: "lexhouse-ai.online" },
+    { key: Deno.env.get("RESEND_API_KEY_4"), domain: Deno.env.get("RESEND_DOMAIN_4"), index: 3, porDefecto: "send.lexhouse-ai.com" },
+  ];
+  const cuentas = defs
+    .filter((d) => d.key)
+    .map((d) => ({ key: d.key as string, index: d.index, domain: d.domain ?? d.porDefecto }));
+  if (!cuentas.length) throw new Error("Falta RESEND_API_KEY_1 o RESEND_API_KEY (fallback)");
+  return cuentas;
+}
+
+export function resendKeyFor(i: number, modo: RemitenteModo = "auto"): ResendCuenta {
+  const cuentas = resendCuentas();
+  const cuenta1 = cuentas[0];
+  const cuenta2 = cuentas.find((c) => c.index === 1) ?? cuenta1;
   // Con la cuenta fijada no se alterna: todos los correos de la tanda salen
   // del mismo dominio, que es justo lo que se pide al elegir resend1/resend2.
   if (modo === "resend1") return cuenta1;
   if (modo === "resend2") return cuenta2;
-  return i % 2 === 0 ? cuenta1 : cuenta2;
+  return cuentas[i % cuentas.length];
+}
+
+/** Orden de intentos ante cuota: empieza en `desde` y recorre todas las cuentas. */
+export function resendCandidatos(desde = 0): ResendCuenta[] {
+  const cuentas = resendCuentas();
+  const n = cuentas.length;
+  const inicio = ((desde % n) + n) % n;
+  return Array.from({ length: n }, (_, k) => cuentas[(inicio + k) % n]);
 }
 
 // ---------------------------------------------------------------------
