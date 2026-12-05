@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Loader2, Plus, Copy, Eye, Pause, Play, Save, Mail,
-  MousePointerClick, Inbox, Send, FileClock, Users,
+  MousePointerClick, Inbox, Send, FileClock, Users, Trash2,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
@@ -89,10 +89,11 @@ function Funnel({ s }: { s: SeqStats }) {
 
 // ===== Tarjeta de paso (timeline) =====
 function PasoCard({
-  def, stat, cuerpo, onSave,
+  def, stat, cuerpo, onSave, onEliminar,
 }: {
   def: PasoDef; stat: PasoStats | undefined; cuerpo: string;
   onSave: (pasoId: string, patch: Partial<PasoDef>) => Promise<void>;
+  onEliminar: (def: PasoDef) => Promise<void>;
 }) {
   const [draft, setDraft] = useState({ asunto: def.asunto, hora_envio: def.hora_envio, dias_desde_inicio: def.dias_desde_inicio });
   const [saving, setSaving] = useState(false);
@@ -157,6 +158,13 @@ function PasoCard({
                 {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Guardar
               </Button>
             )}
+            <Button
+              type="button" size="sm" variant="ghost"
+              className="h-8 ml-auto gap-1 text-muted-foreground hover:text-rose-600"
+              onClick={() => void onEliminar(def)}
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Eliminar paso
+            </Button>
           </div>
           {preview && (
             <div
@@ -197,26 +205,71 @@ export default function SecuenciasCenter() {
 
   useEffect(() => { cargarSecuencias(); }, [cargarSecuencias]);
 
+  const cargarPasos = useCallback(async (secuenciaId: string) => {
+    const [{ data: defs }, { data: stats }, { data: aud }] = await Promise.all([
+      sb.from("secuencias_correo_pasos").select("id, paso, dias_desde_inicio, hora_envio, asunto, cuerpo").eq("secuencia_id", secuenciaId).order("paso"),
+      sb.from("vista_secuencia_pasos").select("*").eq("secuencia_id", secuenciaId).order("paso"),
+      sb.from("secuencia_envios_programados").select("id, email, nombre, paso, estado, enviar_en, error").eq("secuencia_id", secuenciaId).order("paso").limit(300),
+    ]);
+    const defRows = (defs || []) as (PasoDef & { cuerpo: string })[];
+    setPasosDef(defRows.map(({ cuerpo, ...d }) => d));
+    const cb: Record<number, string> = {};
+    defRows.forEach((d) => { cb[d.paso] = d.cuerpo || ""; });
+    setCuerpos(cb);
+    setPasos((stats || []) as PasoStats[]);
+    setAudiencia((aud || []) as AudRow[]);
+  }, []);
+
   useEffect(() => {
     if (!selId) { setPasos([]); setPasosDef([]); setCuerpos({}); setAudiencia([]); return; }
     let cancelled = false;
     (async () => {
-      const [{ data: defs }, { data: stats }, { data: aud }] = await Promise.all([
-        sb.from("secuencias_correo_pasos").select("id, paso, dias_desde_inicio, hora_envio, asunto, cuerpo").eq("secuencia_id", selId).order("paso"),
-        sb.from("vista_secuencia_pasos").select("*").eq("secuencia_id", selId).order("paso"),
-        sb.from("secuencia_envios_programados").select("id, email, nombre, paso, estado, enviar_en, error").eq("secuencia_id", selId).order("paso").limit(300),
-      ]);
       if (cancelled) return;
-      const defRows = (defs || []) as (PasoDef & { cuerpo: string })[];
-      setPasosDef(defRows.map(({ cuerpo, ...d }) => d));
-      const cb: Record<number, string> = {};
-      defRows.forEach((d) => { cb[d.paso] = d.cuerpo || ""; });
-      setCuerpos(cb);
-      setPasos((stats || []) as PasoStats[]);
-      setAudiencia((aud || []) as AudRow[]);
+      await cargarPasos(selId);
     })();
     return () => { cancelled = true; };
-  }, [selId]);
+  }, [selId, cargarPasos]);
+
+  const agregarPaso = async () => {
+    if (!selId || !sel) return;
+    const ultimo = pasosDef.length ? pasosDef[pasosDef.length - 1] : null;
+    const org = await miOrg();
+    const nuevo = {
+      secuencia_id: selId,
+      paso: (ultimo?.paso ?? 0) + 1,
+      dias_desde_inicio: (ultimo?.dias_desde_inicio ?? -3) + 3,
+      hora_envio: ultimo?.hora_envio || "09:00",
+      asunto: "Nuevo paso — edita el asunto",
+      cuerpo: "",
+      organization_id: org,
+    };
+    setCreando(true);
+    const { error } = await sb.from("secuencias_correo_pasos").insert(nuevo);
+    setCreando(false);
+    if (error) { toast({ title: "No se pudo agregar el paso", description: error.message, variant: "destructive" }); return; }
+    toast({ title: `Paso ${nuevo.paso} agregado`, description: `Día ${nuevo.dias_desde_inicio} · ${nuevo.hora_envio}` });
+    await cargarPasos(selId);
+    await cargarSecuencias();
+  };
+
+  const eliminarPaso = async (def: PasoDef) => {
+    const stat = pasos.find((s) => s.paso === def.paso);
+    const conEnvios = (stat?.enviados ?? 0) + (stat?.programados ?? 0) > 0;
+    const extra = conEnvios ? `\n\nATENCIÓN: este paso tiene ${stat?.enviados ?? 0} enviados y ${stat?.programados ?? 0} programados — se cancelarán los programados al eliminar el paso.` : "";
+    if (!window.confirm(`¿Eliminar el paso ${def.paso} (día ${def.dias_desde_inicio})?${extra}`)) return;
+    // Cancelar pendientes del paso para que el cron no los envíe huérfanos
+    if (conEnvios && (stat?.programados ?? 0) > 0) {
+      const { error: e1 } = await sb.from("secuencia_envios_programados")
+        .update({ estado: "cancelado" })
+        .match({ secuencia_id: selId, paso: def.paso, estado: "pendiente" });
+      if (e1) { toast({ title: "No se pudieron cancelar los envíos del paso", description: e1.message, variant: "destructive" }); return; }
+    }
+    const { error } = await sb.from("secuencias_correo_pasos").delete().eq("id", def.id);
+    if (error) { toast({ title: "No se pudo eliminar el paso", description: error.message, variant: "destructive" }); return; }
+    toast({ title: `Paso ${def.paso} eliminado` });
+    await cargarPasos(selId);
+    await cargarSecuencias();
+  };
 
   const guardarPaso = async (pasoId: string, patch: Partial<PasoDef>) => {
     const { error } = await sb.from("secuencias_correo_pasos").update(patch).eq("id", pasoId);
@@ -382,9 +435,18 @@ export default function SecuenciasCenter() {
                           <PasoCard
                             key={def.id} def={def} stat={pasos.find((s) => s.paso === def.paso)}
                             cuerpo={cuerpos[def.paso] ?? ""}
-                            onSave={guardarPaso}
+                            onSave={guardarPaso} onEliminar={eliminarPaso}
                           />
                         ))}
+                        <div className="pl-12 pb-2">
+                          <Button
+                            type="button" variant="outline" size="sm"
+                            className="gap-1.5" onClick={agregarPaso} disabled={creando}
+                          >
+                            {creando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                            Nuevo paso
+                          </Button>
+                        </div>
                       </div>
                     )}
                   </TabsContent>
