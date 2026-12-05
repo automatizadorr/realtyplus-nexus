@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Loader2, Plus, Copy, Eye, Pause, Play, Save, Mail,
   MousePointerClick, Inbox, Send, FileClock, Users, Trash2,
@@ -30,6 +30,11 @@ type PasoDef = { id: string; paso: number; dias_desde_inicio: number; hora_envio
 type AudRow = {
   id: string; email: string; nombre: string | null; paso: number;
   estado: string; enviar_en: string; error: string | null;
+};
+type EmailGlobal = {
+  enviados: number; entregados: number; abiertos: number; clicks: number;
+  rebotados: number; enviados_30d: number; enviados_7d: number;
+  contactos: number; ultimo_envio: string;
 };
 
 const nf = (n: number) => n.toLocaleString("es-CL");
@@ -92,18 +97,36 @@ function PasoCard({
   def, stat, cuerpo, onSave, onEliminar,
 }: {
   def: PasoDef; stat: PasoStats | undefined; cuerpo: string;
-  onSave: (pasoId: string, patch: Partial<PasoDef>) => Promise<void>;
+  onSave: (pasoId: string, patch: Partial<PasoDef & { cuerpo: string }>) => Promise<void>;
   onEliminar: (def: PasoDef) => Promise<void>;
 }) {
-  const [draft, setDraft] = useState({ asunto: def.asunto, hora_envio: def.hora_envio, dias_desde_inicio: def.dias_desde_inicio });
+  const [draft, setDraft] = useState({
+    asunto: def.asunto, hora_envio: def.hora_envio,
+    dias_desde_inicio: def.dias_desde_inicio, cuerpo,
+  });
   const [saving, setSaving] = useState(false);
-  const [preview, setPreview] = useState(false);
-  const sucio = draft.asunto !== def.asunto || draft.hora_envio !== def.hora_envio || draft.dias_desde_inicio !== def.dias_desde_inicio;
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const sucio =
+    draft.asunto !== def.asunto || draft.hora_envio !== def.hora_envio ||
+    draft.dias_desde_inicio !== def.dias_desde_inicio || draft.cuerpo !== cuerpo;
 
   const guardar = async () => {
     setSaving(true);
-    await onSave(def.id, { asunto: draft.asunto, hora_envio: draft.hora_envio, dias_desde_inicio: Number(draft.dias_desde_inicio) || 0 });
+    await onSave(def.id, {
+      asunto: draft.asunto, hora_envio: draft.hora_envio,
+      dias_desde_inicio: Number(draft.dias_desde_inicio) || 0, cuerpo: draft.cuerpo,
+    });
     setSaving(false);
+  };
+
+  const insertar = (tag: string) => {
+    const ta = taRef.current;
+    if (!ta) { setDraft((d) => ({ ...d, cuerpo: d.cuerpo + tag })); return; }
+    const start = ta.selectionStart ?? ta.value.length;
+    const end = ta.selectionEnd ?? start;
+    const nuevo = ta.value.slice(0, start) + tag + ta.value.slice(end);
+    setDraft((d) => ({ ...d, cuerpo: nuevo }));
+    requestAnimationFrame(() => { ta.focus(); ta.selectionStart = ta.selectionEnd = start + tag.length; });
   };
 
   return (
@@ -125,9 +148,6 @@ function PasoCard({
               <Badge variant="secondary" className="gap-1 text-[10px]"><MousePointerClick className="h-3 w-3" /> {nf(stat.clicks)}</Badge>
             </>
           )}
-          <button type="button" onClick={() => setPreview((v) => !v)} className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-            <Eye className="h-3.5 w-3.5" /> {preview ? "Ocultar vista previa" : "Vista previa"}
-          </button>
         </div>
         <div className="mt-2 space-y-2">
           <Input
@@ -166,12 +186,38 @@ function PasoCard({
               <Trash2 className="h-3.5 w-3.5" /> Eliminar paso
             </Button>
           </div>
-          {preview && (
-            <div
-              className="mt-2 max-h-72 overflow-auto rounded-lg border bg-white p-4 text-sm text-slate-800 [&_a]:text-[#003DA5] [&_p]:mb-3"
-              dangerouslySetInnerHTML={{ __html: renderPreview(cuerpo) }}
+          {/* Editor del cuerpo */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
+              <span>Variables:</span>
+              {["{{empresa}}", "{{nombre}}", "{{ciudad}}", "{{pais}}", "{{gancho}}"].map((tag) => (
+                <button key={tag} type="button" onClick={() => insertar(tag)}
+                  className="rounded border px-1.5 py-0.5 font-mono text-[10px] hover:bg-muted">
+                  {tag}
+                </button>
+              ))}
+              <span className="ml-auto">{draft.cuerpo.length} caracteres</span>
+            </div>
+            <textarea
+              ref={taRef}
+              value={draft.cuerpo}
+              onChange={(e) => setDraft((d) => ({ ...d, cuerpo: e.target.value }))}
+              aria-label={`Cuerpo del paso ${def.paso}`}
+              rows={9}
+              className="w-full rounded-md border border-input bg-background p-3 font-mono text-xs leading-relaxed"
+              placeholder="Escribe el cuerpo del correo. Puedes usar las variables de arriba."
             />
-          )}
+            <div className="grid gap-2 md:grid-cols-2">
+              <div className="rounded-md border bg-muted/30 p-2 text-[11px] text-muted-foreground">
+                <p className="mb-1 font-medium">Así se rellenará con los datos reales:</p>
+                <p>{renderPreview(draft.cuerpo).replace(/<[^>]+>/g, "").slice(0, 260)}…</p>
+              </div>
+              <div
+                className="max-h-56 overflow-auto rounded-md border bg-white p-3 text-sm text-slate-800 [&_a]:text-[#003DA5] [&_p]:mb-3"
+                dangerouslySetInnerHTML={{ __html: renderPreview(draft.cuerpo) }}
+              />
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -191,6 +237,15 @@ export default function SecuenciasCenter() {
   const [audiencia, setAudiencia] = useState<AudRow[]>([]);
   const [audLoading, setAudLoading] = useState(false);
   const [creando, setCreando] = useState(false);
+  const [global, setGlobal] = useState<EmailGlobal | null>(null);
+
+  // Resumen global de email (todas las campañas)
+  useEffect(() => {
+    (async () => {
+      const { data } = await sb.from("vista_email_global").select("*").limit(1);
+      setGlobal((data?.[0] ?? null) as EmailGlobal | null);
+    })();
+  }, []);
 
   const sel = seqs.find((s) => s.secuencia_id === selId) ?? null;
 
@@ -381,6 +436,35 @@ export default function SecuenciasCenter() {
         <Card><CardContent className="p-6 text-sm text-rose-600">No se pudo cargar: {error}</CardContent></Card>
       ) : (
         <>
+          {/* Resumen global de email */}
+          {global && global.enviados > 0 && (
+            <div className="rounded-xl border bg-card p-3">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Resumen global de email (histórico)
+                </span>
+                <span className="text-[11px] text-muted-foreground">
+                  último envío {global.ultimo_envio} · {nf(global.contactos)} contactos · {nf(global.enviados_30d)} en 30 días
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                {[
+                  { l: "Enviados", n: global.enviados },
+                  { l: "Entregados", n: global.entregados, r: global.enviados > 0 ? Math.round((global.entregados / global.enviados) * 1000) / 10 : null },
+                  { l: "Abiertos", n: global.abiertos, r: global.entregados > 0 ? Math.round((global.abiertos / global.entregados) * 1000) / 10 : null },
+                  { l: "Clicks", n: global.clicks, r: global.abiertos > 0 ? Math.round((global.clicks / global.abiertos) * 1000) / 10 : null },
+                  { l: "Rebotes", n: global.rebotados, r: global.enviados > 0 ? Math.round((global.rebotados / global.enviados) * 1000) / 10 : null, warn: global.rebotados / Math.max(1, global.enviados) > 0.05 },
+                ].map((k) => (
+                  <div key={k.l} className={`rounded-lg border p-2 ${k.warn ? "border-rose-500/40 bg-rose-500/5" : ""}`}>
+                    <div className="text-[10px] text-muted-foreground">{k.l}</div>
+                    <div className={`text-lg font-bold ${k.warn ? "text-rose-600" : ""}`}>{nf(k.n)}</div>
+                    {k.r != null && <div className="text-[10px] text-muted-foreground">{k.r}%</div>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Selector de secuencias */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {seqs.map((s) => {
